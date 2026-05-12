@@ -1,0 +1,134 @@
+version: '3.8'
+
+services:
+  # Redis - Caching layer
+  redis:
+    image: redis:7-alpine
+    container_name: microservices-redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    networks:
+      - microservices-network
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Zookeeper - Kafka coordination
+  zookeeper:
+    image: confluentinc/cp-zookeeper:7.5.0
+    container_name: microservices-zookeeper
+    environment:
+      ZOOKEEPER_CLIENT_PORT: 2181
+      ZOOKEEPER_TICK_TIME: 2000
+    networks:
+      - microservices-network
+    ports:
+      - "2181:2181"
+
+  # Kafka - Message broker
+  kafka:
+    image: confluentinc/cp-kafka:7.5.0
+    container_name: microservices-kafka
+    depends_on:
+      - zookeeper
+    ports:
+      - "9092:9092"
+      - "29092:29092"
+    environment:
+      KAFKA_BROKER_ID: 1
+      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:29092,PLAINTEXT_HOST://kafka:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+    networks:
+      - microservices-network
+    healthcheck:
+      test: ["CMD", "kafka-broker-api-versions", "--bootstrap-server", "kafka:9092"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # User Service
+  user-service:
+    build:
+      context: ./services/user-service
+      dockerfile: Dockerfile
+    container_name: microservices-user-service
+    ports:
+      - "8001:8000"
+    environment:
+      DEBUG: "True"
+      REDIS_URL: redis://redis:6379/0
+      KAFKA_BROKERS: kafka:29092
+      DATABASE_URL: sqlite:///db.sqlite3
+    depends_on:
+      redis:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    networks:
+      - microservices-network
+    volumes:
+      - ./services/user-service:/app
+    command: python manage.py runserver 0.0.0.0:8000
+
+  # Order Service
+  order-service:
+    build:
+      context: ./services/order-service
+      dockerfile: Dockerfile
+    container_name: microservices-order-service
+    ports:
+      - "8002:8000"
+    environment:
+      DEBUG: "True"
+      REDIS_URL: redis://redis:6379/1
+      KAFKA_BROKERS: kafka:29092
+      DATABASE_URL: sqlite:///db.sqlite3
+    depends_on:
+      redis:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    networks:
+      - microservices-network
+    volumes:
+      - ./services/order-service:/app
+    command: python manage.py runserver 0.0.0.0:8000
+
+  # Notification Service
+  notification-service:
+    build:
+      context: ./services/notification-service
+      dockerfile: Dockerfile
+    container_name: microservices-notification-service
+    ports:
+      - "8003:8000"
+    environment:
+      DEBUG: "True"
+      REDIS_URL: redis://redis:6379/2
+      KAFKA_BROKERS: kafka:29092
+      DATABASE_URL: sqlite:///db.sqlite3
+    depends_on:
+      redis:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    networks:
+      - microservices-network
+    volumes:
+      - ./services/notification-service:/app
+    command: python manage.py runserver 0.0.0.0:8000
+
+networks:
+  microservices-network:
+    driver: bridge
+
+volumes:
+  redis_data:
